@@ -51,14 +51,15 @@ Completion = agent idle/done + a transcript reply written after the prompt (no c
 | Hotkey | Action |
 |---|---|
 | `alt+v` | Hand-offs board overlay |
-| `alt+n` | jump to the most urgent hand-off terminal |
 | `alt+r` | last reply overlay |
 | `alt+i` | start overlay (lists recent handoff docs on server temp, kind, cwd) |
 | `alt+m` | toggle agents sidebar |
-| `alt+x` | close finished plugin-created terminals |
+| `alt+x` | close completed handoff terminals with a validated output document |
 | `alt+b` | recheck all hand-offs |
 
 Mods also add command-palette entries.
+
+Run `hc-handoffs close --json` to preview cleanup candidates. Cleanup requires a completed handoff terminal whose reply names a new Markdown handoff document that passes validation. A transcript error or usage-limit signal blocks cleanup.
 
 ## Server install
 
@@ -90,13 +91,14 @@ otherwise the home directory.
 hc-handoffs orchestrate --kind cmd --cwd /path/to/repo --task "..." --json
 hc-handoffs promote --cwd /path/to/repo --json
 hc-handoffs spawn --orchestrator <orch> --doc /tmp/slice.md --slice "..." --kind codex --model <model> --cwd /path/to/repo --json
-hc-handoffs wait --orchestrator <orch> --until any --timeout 300 --json
+hc-handoffs notify-when-done --orchestrator <orch> --json
 hc-handoffs status --orchestrator <orch> --json
 hc-handoffs reply <attempt> --json
 hc-handoffs close --yes --orchestrator <orch> --json
 hc-handoffs limits <orch> --max-concurrent N --max-total N
 ```
 
+- **Batch completion:** After the final spawn, run `notify-when-done` and end the orchestrator turn. The daemon submits one message when every registered worker has delivered a validated handoff and the orchestrator is idle. Registration and delivery are recorded in the ledger.
 - **Machine isolation:** PC orchestration uses the PC's local herdr-core + local state; server orchestration uses
   the server's local herdr-core + server state.
 - **Models:** `--model` is passed as `--model` to the agent CLI (both `cmd` and `codex` support it); workers from

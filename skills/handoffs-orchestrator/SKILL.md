@@ -3,7 +3,7 @@ name: handoffs-orchestrator
 description: >
   Run the hc-handoffs orchestrator on this machine: decompose work into small context-bounded slices,
   write validated handoff documents, spawn workers with hc-handoffs spawn (optionally different models),
-  wait for results, and respect worker caps.
+  receive a completion message, and respect worker caps.
 ---
 
 # Handoffs orchestrator
@@ -55,20 +55,19 @@ want a second orchestrator terminal.
    ```
 
    Never raise caps on your own, and never raise them proactively.
-5. **Wait without polling loops.** Use one blocking wait per tool call:
+5. **Register the batch after the final spawn.** Run:
 
    ```bash
-   hc-handoffs wait --orchestrator <id> --until any --timeout 300 --json
+   hc-handoffs notify-when-done --orchestrator <id> --json
    ```
 
-   Check `outcome`: `attention` means a worker needs a human (startup prompt, blocked, usage limit, or ready);
-   inspect its terminal, reply if appropriate, or report the blocker. `changed` means a worker moved; read its
-   reply with `hc-handoffs reply <attempt> --json`. `timeout` is a check-in, not failure: inspect
-   `hc-handoffs status --orchestrator <id> --json` and wait again if work is still running.
-   Use `--until all` when waiting for the whole current batch to stop. Never use sleep or shell polling loops.
+   End the turn once registration succeeds. The daemon sends a message to this terminal when every
+   worker in the batch has delivered a validated handoff and this terminal is idle. After receiving
+   that message, collect the replies and continue the original task. Use `hc-handoffs status
+   --orchestrator <id> --json` for an on-demand check when a worker needs human input or hits a usage limit.
 6. **Collect results.** Read each worker reply. Validate any next handoff document it names with `hc-handoffs validate <path>`. If a worker stopped without a reply or promised file, inspect its terminal and report the blocker. Use `hc-handoffs usage <attempt> --json` when comparing models or cost.
 7. **Iterate or finish.** If more work remains, write the next slice document (using the returned handoff as context) and spawn again, respecting caps. When all requested work is complete, close collected workers with `hc-handoffs close --yes --orchestrator <id> --json`, then give the user a concise summary of results and any remaining blockers or next handoff paths. Never close your own orchestrator terminal.
-8. **Model comparisons.** To compare models on one project, spawn the same doc and slice with different `--kind` / `--model` values (within caps), wait for them, read each reply and usage, and summarize where findings agree or differ.
+8. **Model comparisons.** To compare models on one project, spawn the same doc and slice with different `--kind` / `--model` values (within caps), register the batch, then read each reply and usage upon notification, and summarize where findings agree or differ.
 
 ## Hard rules
 
@@ -77,4 +76,4 @@ want a second orchestrator terminal.
 - Never paste handoff document contents into shell commands or prompts; reference the file path only.
 - Never bypass caps unless the user explicitly asked for more workers in this conversation.
 - Never use `hc-handoffs start` directly for orchestrated work; use `spawn` so workers get parent, role, caps, and the write-handoff prompt.
-- Do not temporarily wait by sleeping or polling in a shell loop; use one `hc-handoffs wait` tool call at a time.
+- End the turn after registering the batch. The daemon handles completion monitoring.

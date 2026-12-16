@@ -1362,6 +1362,73 @@ pub fn usage_json(hc: &Hc, ledger: &Ledger, target: Option<&str>) -> Result<Valu
     serde_json::to_value(tr).map_err(|e| e.to_string())
 }
 
+fn delivered_handoff(entry: &Entry, transcript: &Transcript) -> Option<String> {
+    if !reply_after_prompt(entry, transcript)
+        || transcripts::limit_hit(transcript).is_some()
+        || transcript.error.is_some()
+    {
+        return None;
+    }
+    let started = parse_time(
+        entry
+            .prompted_at
+            .as_deref()
+            .or(entry.created_at.as_deref())?,
+    )?;
+    let input = entry
+        .handoff_doc
+        .as_deref()
+        .and_then(|path| Path::new(path).canonicalize().ok());
+    let reply = &transcript.last_reply.as_ref()?.text;
+    let paths = Regex::new(r#"(/[a-zA-Z0-9_./-]+\.md)\b"#).ok()?;
+    let document = paths.find_iter(reply).find_map(|m| {
+        let path = Path::new(m.as_str()).canonicalize().ok()?;
+        if input.as_ref() == Some(&path) || crate::util::file_mtime(&path)? < started {
+            return None;
+        }
+        let validation = handoff::validate(path.to_str()?);
+        validation.ok.then_some(validation.path)
+    });
+    document
+}
+
+#[cfg(test)]
+mod close_tests {
+    use super::*;
+
+    #[test]
+    fn closing_requires_a_new_validated_handoff_and_no_transcript_error() {
+        let path =
+            std::env::temp_dir().join(format!("hc-handoffs-close-test-{}.md", std::process::id()));
+        std::fs::write(&path, "# 2026-12-16 12:00 UTC\n\nThese claims may have changed. Check state before acting.\n\n## Suggested skills\n- handoffs\n").unwrap();
+        let entry = Entry {
+            prompted_at: Some((Utc::now() - ChronoDuration::seconds(30)).to_rfc3339()),
+            ..Entry::default()
+        };
+        let mut transcript = Transcript {
+            last_reply: Some(transcripts::Reply {
+                text: "Usage limit reached.".into(),
+                t: Some(now_iso()),
+            }),
+            ..Transcript::default()
+        };
+        assert!(delivered_handoff(&entry, &transcript).is_none());
+        transcript.last_reply.as_mut().unwrap().text = format!("Handoff: `{}`", path.display());
+        assert_eq!(
+            delivered_handoff(&entry, &transcript).as_deref(),
+            path.canonicalize().unwrap().to_str()
+        );
+        let original_input = Entry {
+            handoff_doc: Some(path.display().to_string()),
+            ..entry.clone()
+        };
+        assert!(delivered_handoff(&original_input, &transcript).is_none());
+        transcript.error = Some(json!({"kind": "usage_limit_exceeded"}));
+        assert!(delivered_handoff(&entry, &transcript).is_none());
+        std::fs::remove_file(path).unwrap();
+    }
+}
+
 pub fn close_finished(
     hc: &Hc,
     ledger: &Ledger,
@@ -1374,72 +1441,67 @@ pub fn close_finished(
             .map(|e| e.attempt)
             .unwrap_or_else(|| target.to_string())
     });
-    let candidates: Vec<Entry> = ledger
-        .open_entries()
-        .into_iter()
-        .filter(|e| {
-            e.role != "orchestrator"
-                && e.phase == "completed"
-                && e.created_terminal
-                && !e.adopted
-                && e.terminal.is_some()
-                && scope_id
-                    .as_deref()
-                    .map(|s| e.parent.as_deref() == Some(s))
-                    .unwrap_or(true)
-        })
-        .collect();
-    if !yes {
-        let rows: Vec<Value> = candidates
-            .iter()
-            .map(|e| json!({"attempt": e.attempt, "name": e.name, "terminal": e.terminal}))
-            .collect();
-        return Ok(json!({"candidates": rows, "closed": []}));
-    }
+    let mut candidates = Vec::new();
     let mut results = Vec::new();
-    for e in candidates {
-        let terminal_id = e.terminal.clone().unwrap_or_default();
-        let term = hc.get(&terminal_id).ok();
-        let same = term
-            .as_ref()
-            .map(|t| {
-                let name_ok = t.name.as_deref() == Some(e.name.as_str()) || t.name.is_none();
-                let app = t.status.as_ref().and_then(|s| s.app.as_deref());
-                let adapter = agents::get_adapter(&e.kind)
-                    .map(|a| a.matches_app(app))
-                    .unwrap_or(false);
-                name_ok && adapter
-            })
-            .unwrap_or(false);
-        if term.is_none() {
-            append_phase(
-                ledger,
-                &e.attempt,
-                "closed",
-                "terminal already gone",
-                None,
-                None,
-            )?;
-            results.push(json!({"attempt": e.attempt, "result": "already_closed", "reason": "terminal already gone"}));
+    for entry in ledger.open_entries().into_iter().filter(|e| {
+        e.role != "orchestrator"
+            && e.phase == "completed"
+            && e.created_terminal
+            && !e.adopted
+            && scope_id
+                .as_deref()
+                .is_none_or(|s| e.parent.as_deref() == Some(s))
+    }) {
+        let Some(id) = entry.terminal.as_deref() else {
+            continue;
+        };
+        let Some(adapter) = agents::get_adapter(&entry.kind) else {
+            continue;
+        };
+        let Ok(term) = hc.get(id) else { continue };
+        let Some(status) = term.status.as_ref() else {
+            continue;
+        };
+        if term.labels.get("hc_handoffs") != Some(&entry.attempt)
+            || !adapter.matches_app(status.app.as_deref())
+            || !matches!(status.state.as_deref(), Some("idle" | "done"))
+        {
             continue;
         }
-        if !same {
-            results.push(json!({"attempt": e.attempt, "result": "refused", "reason": "terminal identity changed"}));
+        let Some(transcript) = entry
+            .transcript
+            .as_deref()
+            .map(|p| adapter.parse_path(Path::new(p)))
+        else {
+            continue;
+        };
+        let Some(document) = delivered_handoff(&entry, &transcript) else {
+            continue;
+        };
+        if !yes {
+            candidates.push(json!({"attempt": entry.attempt, "name": entry.name, "terminal": id, "handoff": document}));
             continue;
         }
-        let _ = hc.kill(&terminal_id);
-        let _ = hc.rm(&terminal_id);
+        let removal = if term.state.as_deref() == Some("finished") {
+            hc.rm(id)
+        } else {
+            hc.kill(id).and_then(|()| hc.rm(id))
+        };
+        if let Err(error) = removal {
+            results.push(json!({"attempt": entry.attempt, "result": "refused", "reason": error.to_string(), "terminal": id}));
+            continue;
+        }
         append_phase(
             ledger,
-            &e.attempt,
+            &entry.attempt,
             "closed",
-            &format!("terminal {terminal_id} closed"),
+            &format!("terminal {id} closed"),
             None,
             None,
         )?;
-        results.push(json!({"attempt": e.attempt, "result": "closed", "reason": "match", "terminal": terminal_id}));
+        results.push(json!({"attempt": entry.attempt, "result": "closed", "terminal": id, "handoff": document}));
     }
-    Ok(json!({"candidates": [], "closed": results}))
+    Ok(json!({"candidates": candidates, "closed": results}))
 }
 
 pub fn jump(hc: &Hc, ledger: &Ledger) -> Result<Option<Entry>, String> {
@@ -1490,6 +1552,192 @@ pub fn orchestrator_limits(
         "max_concurrent": mc,
         "max_total": mt,
     }))
+}
+
+pub fn reconnect_worker(
+    hc: &Hc,
+    ledger: &Ledger,
+    attempt: &str,
+    address: &str,
+) -> Result<Value, String> {
+    let _guard = ledger.spawn_lock()?;
+    let worker = ledger
+        .entry(attempt)
+        .ok_or_else(|| format!("unknown worker {attempt:?}"))?;
+    let parent = worker
+        .parent
+        .as_deref()
+        .ok_or("worker has no orchestrator")?;
+    let transcript = worker
+        .transcript
+        .as_deref()
+        .ok_or("worker has no recorded transcript")?;
+    if worker.role != "worker"
+        || !worker.closed
+        || worker.prompted_at.is_none()
+        || address.contains('/')
+    {
+        return Err("expected a closed, previously prompted worker and a local terminal".into());
+    }
+    let raw = hc
+        .run_json(&["get".into(), address.into(), "--json".into()])
+        .map_err(|error| error.to_string())?;
+    let term: Terminal = serde_json::from_value(raw.clone()).map_err(|error| error.to_string())?;
+    let adapter = agents::get_adapter(&worker.kind).ok_or("worker agent is unsupported")?;
+    let app = term
+        .status
+        .as_ref()
+        .and_then(|status| status.app.as_deref());
+    let saved_session = raw["argv"].as_array().is_some_and(|argv| {
+        argv.windows(2).any(|pair| {
+            pair[0].as_str() == Some("--session") && pair[1].as_str() == Some(transcript)
+        })
+    });
+    if term.address != address
+        || term.state.as_deref() != Some("live")
+        || !adapter.matches_app(app)
+        || term.labels.get("hc_role").map(String::as_str) != Some("worker")
+        || term.labels.get("hc_handoffs").map(String::as_str) != Some(attempt)
+        || term.labels.get("hc_orchestrator").map(String::as_str) != Some(parent)
+        || !saved_session
+    {
+        return Err("the terminal does not match the recorded worker session".into());
+    }
+    ledger.append(
+        "worker_reconnected",
+        attempt,
+        Map::from_iter([("terminal".to_string(), json!(address))]),
+    )?;
+    Ok(json!({"worker": attempt, "terminal": address}))
+}
+
+pub fn notify_when_done(
+    ledger: &Ledger,
+    target: &str,
+    selected: &[String],
+) -> Result<Value, String> {
+    let _guard = ledger.spawn_lock()?;
+    let orchestrator = ledger
+        .find(target)
+        .ok_or_else(|| format!("unknown orchestrator {target:?}"))?;
+    if !orchestrator.is_orchestrator() || orchestrator.closed || orchestrator.terminal.is_none() {
+        return Err("completion notifications require an open orchestrator terminal".into());
+    }
+    let workers: Vec<_> = ledger
+        .entries()
+        .into_iter()
+        .filter(|worker| {
+            worker.parent.as_deref() == Some(&orchestrator.attempt)
+                && !worker.closed
+                && !orchestrator.notified_workers.contains(&worker.attempt)
+                && (selected.is_empty() || selected.contains(&worker.attempt))
+        })
+        .map(|worker| worker.attempt)
+        .collect();
+    if workers.is_empty() {
+        return Err("no new workers to watch".into());
+    }
+    if selected.iter().any(|attempt| !workers.contains(attempt)) {
+        return Err(
+            "all selected workers must be open, unnotified members of this orchestrator".into(),
+        );
+    }
+    if orchestrator.pending_batch != workers {
+        ledger.append(
+            "batch_registered",
+            &orchestrator.attempt,
+            Map::from_iter([("workers".to_string(), json!(workers))]),
+        )?;
+    }
+    Ok(json!({"orchestrator": orchestrator.attempt, "workers": workers}))
+}
+
+fn completed_batch(orchestrator: &Entry, entries: &[Entry]) -> Option<Vec<String>> {
+    if orchestrator.pending_batch.is_empty() {
+        return None;
+    }
+    orchestrator
+        .pending_batch
+        .iter()
+        .map(|attempt| {
+            let worker = entries.iter().find(|entry| &entry.attempt == attempt)?;
+            if !matches!(worker.phase.as_str(), "completed" | "closed") {
+                return None;
+            }
+            let adapter = agents::get_adapter(&worker.kind)?;
+            let transcript = adapter.parse_path(Path::new(worker.transcript.as_deref()?));
+            delivered_handoff(worker, &transcript)?;
+            Some(worker.attempt.clone())
+        })
+        .collect()
+}
+
+fn notify_completed_batches(hc: &Hc, ledger: &Ledger) -> Result<(), String> {
+    let entries = ledger.entries();
+    if !entries.iter().any(|entry| !entry.pending_batch.is_empty()) {
+        return Ok(());
+    }
+    let _guard = ledger.spawn_lock()?;
+    let entries = ledger.entries();
+    for orchestrator in entries
+        .iter()
+        .filter(|entry| entry.is_orchestrator() && !entry.closed)
+    {
+        let Some(workers) = completed_batch(orchestrator, &entries) else {
+            continue;
+        };
+        let Some(id) = orchestrator.terminal.as_deref() else {
+            continue;
+        };
+        let Ok(term) = hc.get(id) else { continue };
+        let Some(status) = term.status.as_ref() else {
+            continue;
+        };
+        let Some(adapter) = agents::get_adapter(&orchestrator.kind) else {
+            continue;
+        };
+        let identity_matches = if orchestrator.adopted && !term.labels.contains_key("hc_handoffs") {
+            term.name
+                .as_ref()
+                .is_none_or(|name| Some(name) == orchestrator.terminal_name.as_ref())
+                && term.cwd == orchestrator.cwd
+        } else {
+            term.labels.get("hc_handoffs") == Some(&orchestrator.attempt)
+                && term
+                    .labels
+                    .get("hc_role")
+                    .is_some_and(|role| role == "orchestrator")
+        };
+        if !identity_matches
+            || term.state.as_deref() != Some("live")
+            || !matches!(status.state.as_deref(), Some("idle" | "done"))
+            || !adapter.matches_app(status.app.as_deref())
+        {
+            continue;
+        }
+        let message = format!(
+            "Handoffs: all {} workers in your batch delivered validated handoffs ({}). Collect their replies with hc-handoffs reply and continue the original task.",
+            workers.len(), workers.join(", ")
+        );
+        // A finished, unseen turn reports "done". Core's guarded send only
+        // accepts "idle", so use ordinary non-forced delivery for that state.
+        let delivery = if status.state.as_deref() == Some("done") {
+            hc.send(id, &message)
+        } else {
+            hc.send_if_idle(id, &message)
+        };
+        if let Err(error) = delivery {
+            eprintln!("{}: batch notification: {error}", orchestrator.attempt);
+            continue;
+        }
+        ledger.append("batch_notified", &orchestrator.attempt, Map::new())?;
+        eprintln!(
+            "{}: notified of {} completed workers",
+            orchestrator.attempt,
+            workers.len()
+        );
+    }
+    Ok(())
 }
 
 pub fn wait_orchestrator(
@@ -1668,6 +1916,9 @@ pub fn daemon(interval_ms: u64) -> Result<(), String> {
                 }
                 Err(err) => eprintln!("{}: {err}", e.attempt),
             }
+        }
+        if let Err(error) = notify_completed_batches(&hc, &ledger) {
+            eprintln!("batch notification: {error}");
         }
         std::thread::sleep(Duration::from_millis(interval_ms.max(100)));
     }

@@ -34,6 +34,10 @@ pub struct Entry {
     pub transcript_baseline: Option<Vec<String>>,
     pub max_concurrent: Option<u32>,
     pub max_total: Option<u32>,
+    #[serde(skip_serializing_if = "Vec::is_empty")]
+    pub pending_batch: Vec<String>,
+    #[serde(skip_serializing_if = "Vec::is_empty")]
+    pub notified_workers: Vec<String>,
 }
 
 impl Entry {
@@ -234,6 +238,25 @@ impl Ledger {
                 }
                 "transcript" => {
                     e.transcript = vstr(r, "path");
+                }
+                "worker_reconnected" => {
+                    e.terminal = vstr(r, "terminal");
+                    e.closed = false;
+                    e.phase = "prompted".to_string();
+                    e.phase_ts = ts;
+                    e.detail.clear();
+                }
+                "batch_registered" => {
+                    e.pending_batch = r["workers"]
+                        .as_array()
+                        .into_iter()
+                        .flatten()
+                        .filter_map(Value::as_str)
+                        .map(str::to_owned)
+                        .collect();
+                }
+                "batch_notified" => {
+                    e.notified_workers.append(&mut e.pending_batch);
                 }
                 "limits" => {
                     e.max_concurrent = r

@@ -197,8 +197,21 @@ impl Hc {
     }
 
     pub fn send(&self, target: &str, text: &str) -> Result<(), HcError> {
-        let (code, stdout, stderr) =
-            self.run_raw(&["send".to_string(), target.to_string(), text.to_string()])?;
+        self.send_with_args(target, text, &[])
+    }
+
+    pub fn send_if_idle(&self, target: &str, text: &str) -> Result<(), HcError> {
+        self.send_with_args(target, text, &["--if", "idle"])
+    }
+
+    fn send_with_args(&self, target: &str, text: &str, options: &[&str]) -> Result<(), HcError> {
+        let args = ["send"]
+            .into_iter()
+            .chain(options.iter().copied())
+            .chain([target, text])
+            .map(str::to_owned)
+            .collect::<Vec<_>>();
+        let (code, stdout, stderr) = self.run_raw(&args)?;
         if code != 0 {
             let text = if !stderr.trim().is_empty() {
                 stderr

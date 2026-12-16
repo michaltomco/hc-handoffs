@@ -118,6 +118,6 @@ export default class HandoffsBar extends View {
       .when(Boolean(latest), (el) =>
         el.child(div().flex_1().truncate().text_color(attention ? t.blocked : t.accent)
           .child(`${latest.name} · ${String(latest.phase).replace(/_/g, " ")}${latest.detail ? " — " + latest.detail : ""}`)))
-      .child(div().text_size(10.5).text_color(t.accent).child("alt+v board · alt+n jump · alt+i start"));
+      .child(div().text_size(10.5).text_color(t.accent).child("alt+v board · alt+i start"));
   }
 }

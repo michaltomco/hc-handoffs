@@ -208,6 +208,18 @@ enum Cmd {
         #[arg(long)]
         json: bool,
     },
+    /// Reconnect a closed worker to its reopened local session
+    ReconnectWorker { attempt: String, terminal: String },
+    /// Notify the idle orchestrator after every worker in the current batch delivers a handoff
+    NotifyWhenDone {
+        #[arg(long)]
+        orchestrator: String,
+        /// Only watch these worker attempts (repeatable)
+        #[arg(long = "worker")]
+        workers: Vec<String>,
+        #[arg(long)]
+        json: bool,
+    },
     /// Wait for orchestrated workers to change or finish
     Wait {
         #[arg(long)]
@@ -789,6 +801,24 @@ fn run(cli: Cli) -> Result<i32, String> {
                 );
                 println!("max_concurrent {}", v["max_concurrent"]);
                 println!("max_total      {}", v["max_total"]);
+            }
+            Ok(0)
+        }
+        Cmd::ReconnectWorker { attempt, terminal } => {
+            print_json(&core::reconnect_worker(&hc, &ledger, &attempt, &terminal)?);
+            Ok(0)
+        }
+        Cmd::NotifyWhenDone {
+            orchestrator,
+            workers,
+            json,
+        } => {
+            let value = core::notify_when_done(&ledger, &orchestrator, &workers)?;
+            if json {
+                print_json(&value);
+            } else {
+                println!("Registered {} workers. The daemon will notify the orchestrator when all handoffs are ready.",
+                    value["workers"].as_array().map_or(0, Vec::len));
             }
             Ok(0)
         }
