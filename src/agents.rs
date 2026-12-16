@@ -24,13 +24,17 @@ pub static ADAPTERS: &[Adapter] = &[
     Adapter {
         kind: "cmd",
         aliases: &["cmd", "command-code", "commandcode", "cmd-code"],
-        argv: &["cmd"],
+        argv: &["cmd", "--trust", "--yolo"],
         display_name: "Command Code",
     },
     Adapter {
         kind: "codex",
         aliases: &["codex", "codex-cli"],
-        argv: &["codex", "--no-daemon"],
+        argv: &[
+            "codex",
+            "--no-daemon",
+            "--dangerously-bypass-approvals-and-sandbox",
+        ],
         display_name: "Codex",
     },
 ];
