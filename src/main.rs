@@ -267,6 +267,11 @@ fn run(cli: Cli) -> Result<i32, String> {
             let doc = doc_opt
                 .or(doc_pos)
                 .ok_or_else(|| "missing handoff document (pass --doc PATH)".to_string())?;
+            let _spawn_guard = if dry_run {
+                None
+            } else {
+                Some(ledger.spawn_lock()?)
+            };
             let plan = core::plan_start(
                 &hc,
                 &ledger,
@@ -605,6 +610,11 @@ fn run(cli: Cli) -> Result<i32, String> {
             native_args,
         } => {
             let doc_s = doc.as_ref().map(|p| p.to_string_lossy().to_string());
+            let _spawn_guard = if dry_run {
+                None
+            } else {
+                Some(ledger.spawn_lock()?)
+            };
             let plan = core::plan_orchestrator(
                 &hc,
                 &ledger,
@@ -662,6 +672,11 @@ fn run(cli: Cli) -> Result<i32, String> {
             let doc = doc_opt
                 .or(doc_pos)
                 .ok_or_else(|| "missing handoff document (pass --doc PATH)".to_string())?;
+            let _spawn_guard = if dry_run {
+                None
+            } else {
+                Some(ledger.spawn_lock()?)
+            };
             let plan = core::plan_spawn(
                 &hc,
                 &ledger,

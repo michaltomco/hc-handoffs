@@ -104,6 +104,22 @@ impl Ledger {
         res
     }
 
+    pub fn spawn_lock(&self) -> Result<File, String> {
+        let lock_path = self.path.with_extension("spawn.lock");
+        if let Some(parent) = lock_path.parent() {
+            fs::create_dir_all(parent).map_err(|e| format!("state dir: {e}"))?;
+        }
+        let lock = OpenOptions::new()
+            .create(true)
+            .read(true)
+            .write(true)
+            .open(&lock_path)
+            .map_err(|e| format!("spawn lock file: {e}"))?;
+        lock.lock_exclusive()
+            .map_err(|e| format!("spawn lock: {e}"))?;
+        Ok(lock)
+    }
+
     fn read_records(&self) -> Vec<Value> {
         let mut out = Vec::new();
         let f = match File::open(&self.path) {
