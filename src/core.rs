@@ -279,6 +279,9 @@ pub fn refresh_entry(
         let _ = bind_transcripts(ledger);
         entry = ledger.entry(attempt).unwrap_or(entry);
     }
+    if entry.is_orchestrator() && entry.adopted {
+        return Ok(entry);
+    }
     if entry.closed || is_final(&entry.phase) {
         return Ok(entry);
     }
@@ -901,6 +904,113 @@ pub fn plan_spawn(
         parent: Some(parent.attempt),
         model: normalize_model(model),
     })
+}
+
+pub fn promote(
+    hc: &Hc,
+    ledger: &Ledger,
+    terminal_arg: Option<&str>,
+    name: Option<&str>,
+    kind: Option<&str>,
+    cwd: Option<&str>,
+    model: Option<&str>,
+) -> Result<Value, String> {
+    let env_terminal = std::env::var("HC_TERMINAL_ID")
+        .ok()
+        .filter(|s| !s.trim().is_empty());
+    let terminal_id = terminal_arg.map(|s| s.to_string()).or(env_terminal);
+    let term: Option<Terminal> = match terminal_id.as_deref() {
+        Some(t) => match hc.get(t) {
+            Ok(term) => Some(term),
+            Err(err) if terminal_arg.is_some() => return Err(format!("terminal {t:?}: {err}")),
+            Err(_) => None,
+        },
+        None => None,
+    };
+    let inferred_kind = term
+        .as_ref()
+        .and_then(|t| t.status.as_ref())
+        .and_then(|s| s.app.as_deref())
+        .and_then(|app| agents::adapter_for_app(Some(app)).map(|a| a.kind.to_string()));
+    let kind_raw = kind
+        .map(|k| k.to_string())
+        .or(inferred_kind)
+        .unwrap_or_else(|| "cmd".to_string());
+    let adapter = agents::get_adapter(&kind_raw).ok_or_else(|| {
+        format!(
+            "kind {kind_raw:?}: supported kinds are {}",
+            agents::kinds().join(", ")
+        )
+    })?;
+    let cwd_abs = if let Some(c) = cwd {
+        resolve_cwd(Some(c))?
+    } else if let Some(t) = &term {
+        resolve_cwd(t.cwd.as_deref())?
+    } else {
+        resolve_cwd(None)?
+    };
+    let slug = name
+        .map(|n| {
+            let cleaned: String = n
+                .chars()
+                .map(|c| if c.is_ascii_alphanumeric() { c } else { '-' })
+                .collect();
+            let trimmed = cleaned.trim_matches('-').to_string();
+            if trimmed.is_empty() {
+                "orchestrator".to_string()
+            } else {
+                trimmed
+            }
+        })
+        .unwrap_or_else(|| "orchestrator".to_string());
+    let date = Utc::now().format("%Y%m%d").to_string();
+    let (attempt, name) = allocate_identity(
+        hc,
+        ledger,
+        adapter.kind,
+        &slug,
+        &date,
+        name,
+        None,
+        Some("orch"),
+    )?;
+    let term_addr = term.as_ref().map(|t| t.address.clone());
+    let term_name = term
+        .as_ref()
+        .and_then(|t| t.name.clone())
+        .unwrap_or_else(|| name.clone());
+    let model_norm = normalize_model(model);
+    let mut created = Map::new();
+    created.insert("name".to_string(), json!(name));
+    created.insert("kind".to_string(), json!(adapter.kind));
+    created.insert("terminal".to_string(), json!(term_addr));
+    created.insert("terminal_name".to_string(), json!(term_name));
+    created.insert(
+        "cwd".to_string(),
+        json!(cwd_abs.to_string_lossy().to_string()),
+    );
+    created.insert("handoff_doc".to_string(), json!(""));
+    created.insert("prompt".to_string(), Value::Null);
+    created.insert("role".to_string(), json!("orchestrator"));
+    created.insert("parent".to_string(), Value::Null);
+    created.insert("model".to_string(), json!(model_norm));
+    created.insert("created_terminal".to_string(), json!(false));
+    created.insert("adopted".to_string(), json!(true));
+    ledger.append("created", &attempt, created)?;
+    append_phase(ledger, &attempt, "working", "promoted session", None, None)?;
+    Ok(json!({
+        "attempt": attempt,
+        "orchestrator": attempt,
+        "name": name,
+        "role": "orchestrator",
+        "kind": adapter.kind,
+        "model": model_norm,
+        "terminal": term_addr,
+        "terminal_name": term_name,
+        "cwd": cwd_abs.to_string_lossy().to_string(),
+        "max_concurrent": 5,
+        "max_total": 5,
+    }))
 }
 
 pub fn start(hc: &Hc, ledger: &Ledger, cfg: &Config, plan: &Plan) -> Result<Value, String> {

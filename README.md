@@ -87,6 +87,7 @@ herdr tabs.
 
 ```bash
 hc-handoffs orchestrate --kind cmd --cwd /path/to/repo --task "..." --json
+hc-handoffs promote --cwd /path/to/repo --json
 hc-handoffs spawn --orchestrator <orch> --doc /tmp/slice.md --slice "..." --kind codex --model <model> --cwd /path/to/repo --json
 hc-handoffs wait --orchestrator <orch> --until any --timeout 300 --json
 hc-handoffs status --orchestrator <orch> --json

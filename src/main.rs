@@ -156,6 +156,21 @@ enum Cmd {
         #[arg(last = true, allow_hyphen_values = true)]
         native_args: Vec<String>,
     },
+    /// Promote the current session/terminal into an orchestrator
+    Promote {
+        #[arg(long)]
+        terminal: Option<String>,
+        #[arg(long)]
+        name: Option<String>,
+        #[arg(long)]
+        kind: Option<String>,
+        #[arg(long)]
+        cwd: Option<String>,
+        #[arg(long)]
+        model: Option<String>,
+        #[arg(long)]
+        json: bool,
+    },
     /// Spawn a worker from a handoff document for an orchestrator
     Spawn {
         #[arg(long)]
@@ -652,6 +667,42 @@ fn run(cli: Cli) -> Result<i32, String> {
                 } else {
                     println!("NOT PROMPTED: {}", out["note"].as_str().unwrap_or(""));
                 }
+            }
+            Ok(0)
+        }
+        Cmd::Promote {
+            terminal,
+            name,
+            kind,
+            cwd,
+            model,
+            json,
+        } => {
+            let _spawn_guard = ledger.spawn_lock()?;
+            let v = core::promote(
+                &hc,
+                &ledger,
+                terminal.as_deref(),
+                name.as_deref(),
+                kind.as_deref(),
+                cwd.as_deref(),
+                model.as_deref(),
+            )?;
+            if json {
+                print_json(&v);
+            } else {
+                println!(
+                    "orchestrator   {}",
+                    v["orchestrator"].as_str().unwrap_or("")
+                );
+                println!("name           {}", v["name"].as_str().unwrap_or(""));
+                println!("kind           {}", v["kind"].as_str().unwrap_or(""));
+                println!("cwd            {}", v["cwd"].as_str().unwrap_or(""));
+                if let Some(t) = v["terminal"].as_str() {
+                    println!("terminal       {t}");
+                }
+                println!("max_concurrent {}", v["max_concurrent"]);
+                println!("max_total      {}", v["max_total"]);
             }
             Ok(0)
         }

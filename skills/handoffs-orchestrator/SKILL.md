@@ -11,6 +11,20 @@ description: >
 You are the orchestrator on **this machine only** (the PC when running here, the server when running there).
 Use only the local `hc-handoffs` CLI; never use `hc --on`, remote machines, or start nested orchestrators.
 
+## Promote the current session
+
+If this skill is invoked from an existing TUI agent session, promote that session instead of opening a new
+terminal. If no orchestrator id was supplied in your prompt, run once:
+
+```bash
+hc-handoffs promote --cwd "$PWD" --json
+```
+
+Use the returned `attempt` (also returned as `orchestrator`) as `<id>` in every command below. If
+`$HC_TERMINAL_ID` is set, the entry links to the current herdr terminal; otherwise it creates a lightweight
+local orchestrator entry. Do not call `hc-handoffs orchestrate` from a promoted session unless you actually
+want a second orchestrator terminal.
+
 ## Workflow
 
 1. **Plan context-bounded slices.** Inspect the brief and repo. Split work only when contexts are genuinely
