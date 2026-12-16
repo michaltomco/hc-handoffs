@@ -105,3 +105,7 @@ hc-handoffs limits <orch> --max-concurrent N --max-total N
   labels (`hc_role=worker`, `hc_orchestrator=<id>`), so they appear as tabs alongside the orchestrator.
 - **Transcript binding:** spawn records a baseline of existing transcript files in the repo folder and binds
   each worker to its own new transcript by timestamp, so multiple models in the same folder do not share replies.
+
+## License
+
+MIT - see [LICENSE](LICENSE).
