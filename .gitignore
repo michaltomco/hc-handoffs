@@ -1,0 +1,5 @@
+/target/
+/mods/*/gpui-kit.d.ts
+/backup-migrated-herdr.json
+.DS_Store
+*.error
