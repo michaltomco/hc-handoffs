@@ -3,6 +3,7 @@ name = "hc-handoffs"
 version = "0.1.0"
 edition = "2021"
 description = "Watched hand-offs for herdr-core (hc) using Matt Pocock-style handoff documents"
+license = "MIT"
 
 [dependencies]
 chrono = { version = "0.4", default-features = false, features = ["clock", "std"] }
