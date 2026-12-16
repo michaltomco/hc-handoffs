@@ -1,6 +1,6 @@
 import { View, div } from "gpui-kit";
 import { h_flex } from "gpui-base";
-import { run, notify, theme, nextCommand, checking } from "herdr";
+import { run, notify, theme, nextCommand, checking, openOverlay } from "herdr";
 import { MACHINE, backend, focusTerminal } from "./api.js";
 
 const ATTENTION = ["needs_user", "startup_blocked", "ready", "limited"];
@@ -58,7 +58,7 @@ export default class HandoffsBar extends View {
       if (command === "board") run("mod.open", { name: "handoffs-board" });
       else if (command === "reply") run("mod.open", { name: "handoffs-reply" });
       else if (command === "start") run("mod.open", { name: "handoffs-start" });
-      else if (command === "view") run("layout.toggle", { id: "sidebar" });
+      else if (command === "orchestrate") openOverlay({ mod: "handoffs-start", kind: "popup", width: 820, height: 0.68, props: { mode: "orchestrator" } });
       else if (command === "jump") {
         const e = await backend(["jump", "--json"]);
         if (e && e.terminal) focusTerminal(e.terminal);

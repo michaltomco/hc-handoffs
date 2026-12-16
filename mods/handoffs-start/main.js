@@ -12,15 +12,22 @@ export default class HandoffsStart extends View {
     this.error = null;
     this.result = null;
     this.busy = false;
-    this.pathInput = InputState.new({ placeholder: "/tmp/handoff.md" });
+    this.mode = props()?.mode === "orchestrator" ? "orchestrator" : "handoff";
+    this.pathInput = InputState.new({ placeholder: "/tmp/handoff.md (optional for orchestrator)" });
     this.cwdInput = InputState.new({ placeholder: "/home/arch/Projects" });
+    this.taskInput = InputState.new({ placeholder: "Task for the orchestrator (optional)" });
+    this.modelInput = InputState.new({ placeholder: "Model (optional, passed as --model)" });
     this.pathInput.on("change", () => {});
     this.pathInput.on("submit", () => this.submit());
     this.cwdInput.on("change", () => {});
     this.cwdInput.on("submit", () => this.submit());
+    this.taskInput.on("change", () => {});
+    this.taskInput.on("submit", () => this.submit());
+    this.modelInput.on("change", () => {});
+    this.modelInput.on("submit", () => this.submit());
     this.handle = cx.focus_handle();
     if (checking()) return;
-    cx.timer.after(80, () => this.pathInput.focus());
+    cx.timer.after(80, () => (this.mode === "orchestrator" ? this.taskInput : this.pathInput).focus());
     cx.spawn(async (cx) => {
       await this.load();
       cx.notify();
@@ -32,7 +39,7 @@ export default class HandoffsStart extends View {
       const d = await backend(["docs", "--json"]);
       this.docs = Array.isArray(d?.docs) ? d.docs : [];
       this.defaultCwd = d?.default_cwd || "/home/arch/Projects";
-      if (!this.pathInput.value() && this.docs.length) {
+      if (this.mode !== "orchestrator" && !this.pathInput.value() && this.docs.length) {
         this.pathInput.set_value(this.docs[0].path);
       }
       if (!this.cwdInput.value()) this.cwdInput.set_value(this.defaultCwd);
@@ -46,7 +53,7 @@ export default class HandoffsStart extends View {
     if (this.busy) return;
     const doc = this.pathInput.value().trim();
     const cwd = this.cwdInput.value().trim() || this.defaultCwd;
-    if (!doc) {
+    if (this.mode !== "orchestrator" && !doc) {
       this.error = "Pick or type a handoff document path.";
       this.cx.notify();
       return;
@@ -56,17 +63,39 @@ export default class HandoffsStart extends View {
     this.result = null;
     this.cx.notify();
     try {
-      this.result = await backend(["start", "--doc", doc, "--kind", this.kind, "--cwd", cwd, "--json"]);
-      const r = this.result || {};
-      if (r.terminal) {
-        notify({
-          title: r.prompted ? `Hand-off started: ${r.name}` : `Hand-off needs you: ${r.name}`,
-          body: r.prompted ? `Running in ${r.terminal_name || r.terminal}` : (r.note || "Answer the startup prompt in its terminal."),
-          level: r.prompted ? "success" : "warning",
-          action: { name: "mod.open", args: { name: "handoffs-board" } },
-        });
-        if (!r.prompted) focusTerminal(r.terminal);
-        this.close();
+      if (this.mode === "orchestrator") {
+        const args = ["orchestrate", "--kind", this.kind, "--cwd", cwd];
+        const task = this.taskInput.value().trim();
+        const model = this.modelInput.value().trim();
+        if (doc) args.push("--doc", doc);
+        if (model) args.push("--model", model);
+        if (task) args.push("--task", task);
+        args.push("--json");
+        this.result = await backend(args);
+        const r = this.result || {};
+        if (r.terminal) {
+          notify({
+            title: r.prompted ? `Orchestrator started: ${r.name}` : `Orchestrator needs you: ${r.name}`,
+            body: r.prompted ? `Running in ${r.terminal_name || r.terminal}` : (r.note || "Answer the startup prompt in its terminal."),
+            level: r.prompted ? "success" : "warning",
+            action: { name: "mod.open", args: { name: "handoffs-board" } },
+          });
+          if (!r.prompted) focusTerminal(r.terminal);
+          this.close();
+        }
+      } else {
+        this.result = await backend(["start", "--doc", doc, "--kind", this.kind, "--cwd", cwd, "--json"]);
+        const r = this.result || {};
+        if (r.terminal) {
+          notify({
+            title: r.prompted ? `Hand-off started: ${r.name}` : `Hand-off needs you: ${r.name}`,
+            body: r.prompted ? `Running in ${r.terminal_name || r.terminal}` : (r.note || "Answer the startup prompt in its terminal."),
+            level: r.prompted ? "success" : "warning",
+            action: { name: "mod.open", args: { name: "handoffs-board" } },
+          });
+          if (!r.prompted) focusTerminal(r.terminal);
+          this.close();
+        }
       }
     } catch (e) {
       this.error = String(e?.message || e);
@@ -120,14 +149,24 @@ export default class HandoffsStart extends View {
       .w_full().min_h(0).p(18).gap(6)
       .bg(t.popover).text_size(13).text_color(t.foreground)
       .child(h_flex().items_center()
-        .child(div().flex_1().text_size(15).font_semibold().text_color(t.accent).child("Start a hand-off"))
+        .child(div().flex_1().text_size(15).font_semibold().text_color(t.accent)
+          .child(this.mode === "orchestrator" ? "Start an orchestrator" : "Start a hand-off"))
         .child(div().id("handoffs-start-esc").px(6).py(2).rounded(5).text_size(11).text_color(t.accent).cursor_pointer()
           .hover((s) => s.bg(t.hover).text_color(t.foreground)).on_click(() => this.close()).child("Esc")))
-      .child(label("Handoff document in server temp"))
+      .when(this.mode === "orchestrator", (el) => el
+        .child(label("Task for the orchestrator"))
+        .child(Input.new(this.taskInput).h(34).px(9).rounded(8).border_1().border_color(t.input).bg(t.background)
+          .text_size(12.5).text_color(t.foreground)))
+      .child(label(this.mode === "orchestrator" ? "Handoff document (optional)" : "Handoff document in server temp"))
       .child(Input.new(this.pathInput).h(34).px(9).rounded(8).border_1().border_color(t.input).bg(t.background)
         .text_size(12.5).text_color(t.foreground))
-      .when(this.docs.length > 0, (el) => el.child(v_flex().id("ho-docs").max_h(144).overflow_hidden().gap(1)
-        .children(this.docs.slice(0, 6).map((d) => docRow(d)))))
+      .when(this.mode !== "orchestrator" && this.docs.length > 0, (el) => el
+        .child(v_flex().id("ho-docs").max_h(144).overflow_hidden().gap(1)
+          .children(this.docs.slice(0, 6).map((d) => docRow(d)))))
+      .when(this.mode === "orchestrator", (el) => el
+        .child(label("Model"))
+        .child(Input.new(this.modelInput).h(34).px(9).rounded(8).border_1().border_color(t.input).bg(t.background)
+          .text_size(12.5).text_color(t.foreground)))
       .child(label("Agent kind"))
       .child(h_flex().gap(8).child(kindButton("cmd")).child(kindButton("codex")))
       .child(label("Working directory on server"))
