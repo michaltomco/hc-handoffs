@@ -1,0 +1,11 @@
+{
+  "place": "none",
+  "title": "Hand-offs",
+  "overlay": {
+    "kind": "popup",
+    "at": "top",
+    "offset": 40,
+    "width": 920,
+    "height": 0.8
+  }
+}

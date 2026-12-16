@@ -1,0 +1,36 @@
+{
+  "place": "none",
+  "title": "Hand-offs",
+  "palette": [
+    {
+      "title": "Hand-offs: board",
+      "command": "handoffs-bar.board",
+      "words": "handoff agents"
+    },
+    {
+      "title": "Hand-offs: jump to agent needing me",
+      "command": "handoffs-bar.jump",
+      "words": "handoff focus attention"
+    },
+    {
+      "title": "Hand-offs: last reply",
+      "command": "handoffs-bar.reply",
+      "words": "handoff reply transcript"
+    },
+    {
+      "title": "Hand-offs: start from handoff document",
+      "command": "handoffs-bar.start",
+      "words": "handoff delegate start"
+    },
+    {
+      "title": "Hand-offs: close finished terminals",
+      "command": "handoffs-bar.close-finished",
+      "words": "handoff close cleanup"
+    },
+    {
+      "title": "Hand-offs: refresh",
+      "command": "handoffs-bar.refresh",
+      "words": "handoff recheck refresh"
+    }
+  ]
+}
