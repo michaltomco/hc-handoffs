@@ -83,7 +83,8 @@ Source lives in `mods/` and installed under `~/.config/herdr-app/mods/`:
 `hc-handoffs orchestrate` launches a visible orchestrator agent terminal on **this machine** (local `hc` only;
 it never uses `--on`). Its prompt references the `handoffs-orchestrator` skill, which teaches it to decompose
 work into small context-bounded slices, write temp handoff docs, and spawn workers that appear as their own
-herdr tabs.
+herdr tabs. If you omit `--cwd`, it uses this machine's `~/Projects` when that directory exists,
+otherwise the home directory.
 
 ```bash
 hc-handoffs orchestrate --kind cmd --cwd /path/to/repo --task "..." --json
@@ -103,7 +104,7 @@ hc-handoffs limits <orch> --max-concurrent N --max-total N
 - **Caps:** each orchestrator defaults to 5 concurrent and 5 total workers; `spawn` refuses over cap. Raise caps
   with `limits` only when the user explicitly asks for more.
 - **Visibility:** workers are launched with `--no-parent --outlive-parent --keep` and `herdr.space`/`herdr.tab`
-  labels (`hc_role=worker`, `hc_orchestrator=<id>`), so they appear as tabs alongside the orchestrator.
+  labels (`hc_role=worker`, `hc_orchestrator=<id>`), so each worker gets its own herdr workspace.
 - **Transcript binding:** spawn records a baseline of existing transcript files in the repo folder and binds
   each worker to its own new transcript by timestamp, so multiple models in the same folder do not share replies.
 

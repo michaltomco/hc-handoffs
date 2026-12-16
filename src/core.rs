@@ -12,6 +12,7 @@ use std::collections::{HashMap, HashSet};
 use std::fs::OpenOptions;
 use std::io::Write;
 use std::path::{Path, PathBuf};
+use std::process::Command;
 use std::time::{Duration, Instant};
 
 #[derive(Clone, Debug)]
@@ -659,12 +660,12 @@ fn allocate_identity(
 }
 
 fn labels_for(
-    cwd_abs: &Path,
+    _cwd_abs: &Path,
     attempt: &str,
     role: &str,
     parent: Option<&str>,
 ) -> Vec<(String, String)> {
-    let space_id = format!("sp-hc-{:016x}", fnv1a(&cwd_abs.to_string_lossy()));
+    let space_id = format!("sp-hc-{:016x}", fnv1a(attempt));
     let tab_id = format!("tb-hc-{:016x}", fnv1a(attempt));
     let mut labels = vec![
         ("herdr.space".to_string(), space_id),
@@ -676,6 +677,86 @@ fn labels_for(
         labels.push(("hc_orchestrator".to_string(), p.to_string()));
     }
     labels
+}
+
+fn move_workspace_under_parent(hc: &Hc, ledger: &Ledger, plan: &Plan) -> Result<(), String> {
+    let Some(parent_attempt) = plan.parent.as_deref() else {
+        return Ok(());
+    };
+    let child_space = plan
+        .labels
+        .iter()
+        .find(|(k, _)| k == "herdr.space")
+        .map(|(_, v)| v.clone());
+    let Some(child_space) = child_space else {
+        return Ok(());
+    };
+    let parent = ledger
+        .entry(parent_attempt)
+        .ok_or_else(|| format!("unknown parent {parent_attempt}"))?;
+    let parent_space = match parent.terminal.as_deref() {
+        Some(tid) => hc
+            .get(tid)
+            .ok()
+            .and_then(|term| term.labels.get("herdr.space").cloned()),
+        None => None,
+    };
+    let parent_space = match parent_space {
+        Some(id) => id,
+        None if parent.is_orchestrator() && parent.created_terminal => {
+            format!("sp-hc-{:016x}", fnv1a(&parent.attempt))
+        }
+        None => return Ok(()),
+    };
+    if parent_space == child_space {
+        return Ok(());
+    }
+    let deadline = Instant::now() + Duration::from_secs(3);
+    loop {
+        let ls = Command::new("herdr-app")
+            .arg("ls")
+            .output()
+            .map_err(|e| format!("herdr-app ls: {e}"))?;
+        if !ls.status.success() {
+            return Err("herdr-app ls failed".to_string());
+        }
+        let value: Value =
+            serde_json::from_slice(&ls.stdout).map_err(|e| format!("herdr-app ls json: {e}"))?;
+        let spaces = value
+            .get("spaces")
+            .and_then(|s| s.as_array())
+            .cloned()
+            .unwrap_or_default();
+        let parent_index = spaces
+            .iter()
+            .position(|s| s.get("id").and_then(|x| x.as_str()) == Some(parent_space.as_str()));
+        let child_index = spaces
+            .iter()
+            .position(|s| s.get("id").and_then(|x| x.as_str()) == Some(child_space.as_str()));
+        let (Some(parent_index), Some(_)) = (parent_index, child_index) else {
+            if Instant::now() >= deadline {
+                return Ok(());
+            }
+            std::thread::sleep(Duration::from_millis(100));
+            continue;
+        };
+        let args = json!({
+            "id": child_space,
+            "index": parent_index + 2,
+        })
+        .to_string();
+        let moved = Command::new("herdr-app")
+            .args(["do", "space.move", &args])
+            .output()
+            .map_err(|e| format!("herdr-app space.move: {e}"))?;
+        if !moved.status.success() {
+            return Err(format!(
+                "herdr-app space.move failed: {}",
+                String::from_utf8_lossy(&moved.stderr).trim()
+            ));
+        }
+        return Ok(());
+    }
 }
 
 pub fn check_worker_caps(ledger: &Ledger, parent_attempt: &str) -> Result<(), String> {
@@ -1047,6 +1128,9 @@ pub fn start(hc: &Hc, ledger: &Ledger, cfg: &Config, plan: &Plan) -> Result<Valu
     created.insert("created_terminal".to_string(), json!(true));
     created.insert("adopted".to_string(), json!(false));
     ledger.append("created", &plan.attempt, created)?;
+    if let Err(err) = move_workspace_under_parent(hc, ledger, plan) {
+        eprintln!("hc-handoffs: workspace order: {err}");
+    }
 
     let deadline = Instant::now() + Duration::from_secs_f64(cfg.launch_timeout_s.max(0.2));
     let mut entry = ledger.entry(&plan.attempt).unwrap();

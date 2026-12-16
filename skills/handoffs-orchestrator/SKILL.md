@@ -46,7 +46,7 @@ want a second orchestrator terminal.
 
    `--kind` is `cmd` or `codex`; `--model` is passed to the agent CLI and may differ per worker. To compare
    models on the same task, spawn the same doc/slice with different models. Each worker becomes its own
-   visible herdr tab; the ledger records parent, role and model.
+   visible herdr workspace; the ledger records parent, role and model.
 4. **Respect caps.** Each orchestrator defaults to 5 concurrent workers and 5 total workers. The CLI refuses
    to spawn past a cap. Only if the user explicitly asks for more in the current conversation, raise caps:
 

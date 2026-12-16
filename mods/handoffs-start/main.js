@@ -1,20 +1,25 @@
 import { View, div } from "gpui-kit";
 import { v_flex, h_flex, InputState, Input } from "gpui-base";
-import { theme, props, closeOverlay, checking, notify } from "herdr";
-import { backend, focusTerminal } from "./api.js";
+import { theme, props, closeOverlay, checking, notify, home } from "herdr";
+import { activeContext, backend, focusTerminal } from "./api.js";
 
 export default class HandoffsStart extends View {
   init(_props, cx) {
     this.cx = cx;
     this.docs = [];
-    this.defaultCwd = "";
     this.kind = "cmd";
     this.error = null;
     this.result = null;
     this.busy = false;
     this.mode = props()?.mode === "orchestrator" ? "orchestrator" : "handoff";
+    const ctx = activeContext();
+    this.machine = ctx.machine;
+    this.contextCwd = ctx.cwd;
+    this.homeProjects = `${home()}/Projects`;
+    this.cwdPlaceholder = this.machine ? "/home/arch/Projects" : this.homeProjects;
+    this.defaultCwd = this.machine === null ? this.homeProjects : (this.contextCwd || this.cwdPlaceholder);
     this.pathInput = InputState.new({ placeholder: "/tmp/handoff.md (optional for orchestrator)" });
-    this.cwdInput = InputState.new({ placeholder: "/home/arch/Projects" });
+    this.cwdInput = InputState.new({ placeholder: this.cwdPlaceholder });
     this.taskInput = InputState.new({ placeholder: "Task for the orchestrator (optional)" });
     this.modelInput = InputState.new({ placeholder: "Model (optional, passed as --model)" });
     this.pathInput.on("change", () => {});
@@ -36,9 +41,9 @@ export default class HandoffsStart extends View {
 
   async load() {
     try {
-      const d = await backend(["docs", "--json"]);
+      const d = await backend(["docs", "--json"], this.machine);
       this.docs = Array.isArray(d?.docs) ? d.docs : [];
-      this.defaultCwd = d?.default_cwd || "/home/arch/Projects";
+      this.defaultCwd = this.machine === null ? this.homeProjects : (this.contextCwd || d?.default_cwd || this.cwdPlaceholder);
       if (this.mode !== "orchestrator" && !this.pathInput.value() && this.docs.length) {
         this.pathInput.set_value(this.docs[0].path);
       }
@@ -71,16 +76,15 @@ export default class HandoffsStart extends View {
         if (model) args.push("--model", model);
         if (task) args.push("--task", task);
         args.push("--json");
-        this.result = await backend(args);
+        this.result = await backend(args, this.machine);
         const r = this.result || {};
         if (r.terminal) {
           notify({
             title: r.prompted ? `Orchestrator started: ${r.name}` : `Orchestrator needs you: ${r.name}`,
             body: r.prompted ? `Running in ${r.terminal_name || r.terminal}` : (r.note || "Answer the startup prompt in its terminal."),
             level: r.prompted ? "success" : "warning",
-            action: { name: "mod.open", args: { name: "handoffs-board" } },
           });
-          if (!r.prompted) focusTerminal(r.terminal);
+          if (!r.prompted) focusTerminal(r.terminal, this.machine);
           this.close();
         }
       } else {
@@ -157,7 +161,7 @@ export default class HandoffsStart extends View {
         .child(label("Task for the orchestrator"))
         .child(Input.new(this.taskInput).h(34).px(9).rounded(8).border_1().border_color(t.input).bg(t.background)
           .text_size(12.5).text_color(t.foreground)))
-      .child(label(this.mode === "orchestrator" ? "Handoff document (optional)" : "Handoff document in server temp"))
+      .child(label(this.mode === "orchestrator" ? "Handoff document (optional)" : (this.machine ? `Handoff document in temp on ${this.machine}` : "Handoff document in temp on this PC")))
       .child(Input.new(this.pathInput).h(34).px(9).rounded(8).border_1().border_color(t.input).bg(t.background)
         .text_size(12.5).text_color(t.foreground))
       .when(this.mode !== "orchestrator" && this.docs.length > 0, (el) => el
@@ -169,7 +173,7 @@ export default class HandoffsStart extends View {
           .text_size(12.5).text_color(t.foreground)))
       .child(label("Agent kind"))
       .child(h_flex().gap(8).child(kindButton("cmd")).child(kindButton("codex")))
-      .child(label("Working directory on server"))
+      .child(label(this.machine ? `Working directory on ${this.machine}` : "Working directory on this PC"))
       .child(Input.new(this.cwdInput).h(34).px(9).rounded(8).border_1().border_color(t.input).bg(t.background)
         .text_size(12.5).text_color(t.foreground))
       .when(Boolean(this.error), (el) => el.child(div().pt(10).text_size(12).text_color(t.blocked).child(this.error)))
