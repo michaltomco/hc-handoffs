@@ -3,6 +3,7 @@ mod core;
 mod handoff;
 mod hc;
 mod ledger;
+mod laya;
 mod transcripts;
 mod util;
 
@@ -39,7 +40,7 @@ enum Cmd {
         doc_opt: Option<PathBuf>,
         #[arg(value_name = "DOC_POS")]
         doc_pos: Option<PathBuf>,
-        /// agent kind: cmd or codex
+        /// agent kind: cmd, codex or laya (typed decisions)
         #[arg(long, default_value = "cmd")]
         kind: String,
         /// model id passed to the agent CLI
@@ -179,6 +180,7 @@ enum Cmd {
         doc_opt: Option<PathBuf>,
         #[arg(value_name = "DOC_POS")]
         doc_pos: Option<PathBuf>,
+        /// Worker kind: cmd, codex or laya (typed decisions)
         #[arg(long, default_value = "cmd")]
         kind: String,
         #[arg(long)]

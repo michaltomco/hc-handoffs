@@ -18,6 +18,8 @@ pub struct TerminalStatus {
 pub struct Terminal {
     pub address: String,
     #[serde(default)]
+    pub exit_code: Option<i32>,
+    #[serde(default)]
     pub name: Option<String>,
     #[serde(default)]
     pub agent: Option<String>,
@@ -169,6 +171,7 @@ impl Hc {
         cwd: &str,
         labels: &[(String, String)],
         argv: &[String],
+        keep: bool,
     ) -> Result<Terminal, HcError> {
         let mut args = vec![
             "run".to_string(),
@@ -177,12 +180,14 @@ impl Hc {
             "--no-parent".to_string(),
             "--no-notify".to_string(),
             "--outlive-parent".to_string(),
-            "--keep".to_string(),
             "--name".to_string(),
             name.to_string(),
             "--cwd".to_string(),
             cwd.to_string(),
         ];
+        if keep {
+            args.push("--keep".into());
+        }
         for (k, v) in labels {
             args.push("--label".to_string());
             args.push(format!("{k}={v}"));

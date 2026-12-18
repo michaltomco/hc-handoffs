@@ -200,6 +200,10 @@ impl Ledger {
                     e.role = vstr(r, "role").unwrap_or_else(|| "worker".to_string());
                     e.parent = vstr(r, "parent");
                     e.model = vstr(r, "model");
+                    if e.kind == "laya" {
+                        e.transcript = vstr(r, "transcript");
+                        e.prompted_at = ts.clone();
+                    }
                     if let Some(arr) = r.get("transcript_baseline").and_then(|v| v.as_array()) {
                         e.transcript_baseline = Some(
                             arr.iter()

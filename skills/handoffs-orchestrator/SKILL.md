@@ -25,6 +25,22 @@ Use the returned `attempt` (also returned as `orchestrator`) as `<id>` in every 
 local orchestrator entry. Do not call `hc-handoffs orchestrate` from a promoted session unless you actually
 want a second orchestrator terminal.
 
+## Local Laya decision workers
+
+For classification, scoring or yes/no tasks, use `hc-handoffs spawn --orchestrator <id> --kind laya --doc /tmp/decision.md --json`.
+Add one plain line `Laya input: jobs.json` to the validated handoff. Resolve relative paths beside the document.
+Write the entire decision task in that JSON file as a single object or array, for example:
+
+```json
+[{"id":"a","state":"A loaf of rye bread","questions":{"shelf":{"type":"choice","instructions":"Which shelf fits?","criteria":{"bakery":"bread or rolls","fruit":"fresh fruit"}}}}]
+```
+
+Use the laya-integration skill for question design. Laya reads only structured input. Use `choice`,
+`score` or `noul` and keep states short. Batch related items to reuse one local model load.
+The default is the cached ONNX model. For another local bundle pass its directory as `--model`.
+Keep the same worker caps and completion workflow. Read the results JSON linked in the reply and review
+uncertain decisions. Use interactive workers for coding or open-ended analysis.
+
 ## Workflow
 
 1. **Plan context-bounded slices.** Inspect the brief and repo. Split work only when contexts are genuinely
@@ -44,7 +60,7 @@ want a second orchestrator terminal.
      --slice "<small slice>" --kind cmd --model <model> --cwd <repo> --json
    ```
 
-   `--kind` is `cmd` or `codex`; `--model` is passed to the agent CLI and may differ per worker. To compare
+   For interactive workers, `--kind` is `cmd` or `codex`; `--model` is passed to the agent CLI and may differ per worker. To compare
    models on the same task, spawn the same doc/slice with different models. Each worker becomes its own
    visible herdr workspace; the ledger records parent, role and model.
 4. **Respect caps.** Each orchestrator defaults to 5 concurrent workers and 5 total workers. The CLI refuses

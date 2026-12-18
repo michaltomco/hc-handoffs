@@ -13,10 +13,45 @@ Watched hand-offs for **herdr-core** (`hc`), with Matt Pocock-style handoff docu
 
 ## Agent adapters
 
-Currently `cmd` (Command Code) and `codex` (Codex). Add another by:
+Interactive agents include `cmd` (Command Code) and `codex` (Codex). Laya runs finite local decision batches. Add an interactive agent by:
 1. adding an entry in `ADAPTERS` in `src/agents.rs` (kind, aliases, argv),
 2. adding a transcript locator/parser in `src/transcripts.rs` and the `match` arm in `Adapter::locate_transcript`.
 Everything else (ledger, daemon, CLI, mod UI) is agent-agnostic.
+
+## Laya workers
+
+Use Node.js 20+ and a local ONNX bundle. To set up the default installation once, run:
+
+```bash
+npm install --prefix "$HOME/Projects/laya" @receptron/laya@0.1.2
+cd "$HOME/Projects/laya"
+node --input-type=module -e 'import { ensureBundle } from "./node_modules/@receptron/laya/dist/index.js"; await ensureBundle()'
+```
+
+Set `HC_LAYA_MODULE` to the absolute path of another installation’s `dist/index.js` if needed.
+The worker uses the cached `receptron--laya-onnx/main` under `LAYA_CACHE` (default
+`~/.cache/receptron-laya`) or a local directory supplied with `--model`. Inference is offline.
+
+Put one line `Laya input: jobs.json` in a validated Markdown handoff. The path is absolute or
+relative to the handoff. The JSON file contains one object or a nonempty array like this:
+
+```json
+[{"id":"a","state":"A loaf of rye bread","questions":{"shelf":{"type":"choice","instructions":"Which shelf fits?","criteria":{"bakery":"bread or rolls","fruit":"fresh fruit"}}}}]
+```
+
+```bash
+hc-handoffs spawn --orchestrator "$orchestrator" --kind laya --doc /tmp/decision.md --json
+hc-handoffs watch "$attempt" --exit-on done
+hc-handoffs reply "$attempt" --json
+```
+
+Use the returned attempt ID for `watch` and `reply`. Standalone `start --kind laya` also works.
+The JSON defines the entire task. Laya answers `choice`, `score` (ordered level strings) and
+`noul` (yes/no) questions. It cannot execute free-form instructions or act as orchestrator.
+Each batch loads the model once and processes jobs sequentially. Results preserve input order
+and IDs (default zero-based index). The reply links the result array and validated handoff in
+a private temporary directory alongside the input snapshot and transcript. Copy needed results
+before temporary files expire. Review probabilities before using them to make changes.
 
 ## CLI
 

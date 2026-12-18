@@ -334,7 +334,28 @@ pub fn refresh_entry(
     let mut usage = entry.usage.clone();
     let mut transcript: Option<Transcript> = None;
 
-    if finished || !matched {
+    if entry.kind == "laya" {
+        if term.labels.get("hc_handoffs") != Some(&entry.attempt) {
+            new_phase = "gone".into();
+            detail = "Laya terminal identity changed".into();
+        } else if !finished {
+            new_phase = "working".into();
+            detail = "Running local Laya decisions".into();
+        } else {
+            let path = entry.transcript.as_deref().ok_or("missing Laya transcript path")?;
+            let tr = adapter.parse_path(Path::new(path));
+            usage = Some(record_transcript_usage(&tr));
+            if delivered_handoff(&entry, &tr).is_some() && term.exit_code == Some(0) {
+                new_phase = "completed".into();
+                detail = format!("{} input tokens · {}s", tr.input_tokens, tr.wall_s);
+            } else {
+                new_phase = "gone".into();
+                detail = tr.error.as_ref().and_then(|e| e["message"].as_str())
+                    .unwrap_or("Laya exited without a valid result handoff").into();
+            }
+        }
+        status = Some(new_phase.clone());
+    } else if finished || !matched {
         if entry.prompted_at.is_some() || entry.adopted {
             if finished && matched {
                 let since = entry.prompted_at.as_deref().or(entry.created_at.as_deref());
@@ -825,7 +846,11 @@ pub fn plan_start(
     let doc_canon = Path::new(&validation.path)
         .canonicalize()
         .unwrap_or_else(|_| PathBuf::from(&validation.path));
-    let prompt = handoff::prompt_for(&doc_canon);
+    let prompt = if adapter.kind == "laya" {
+        crate::laya::plan(&doc_canon, native_args)?
+    } else {
+        handoff::prompt_for(&doc_canon)
+    };
     let labels = labels_for(&cwd_abs, &attempt, "worker", None);
     Ok(Plan {
         attempt,
@@ -861,6 +886,9 @@ pub fn plan_orchestrator(
             agents::kinds().join(", ")
         )
     })?;
+    if adapter.kind == "laya" {
+        return Err("Laya is a decision worker only".into());
+    }
     let (validation, doc_canon, slug, date) = if let Some(doc) = doc_path {
         let validation = handoff::validate(doc);
         if !validation.ok {
@@ -969,7 +997,11 @@ pub fn plan_spawn(
     let doc_canon = Path::new(&validation.path)
         .canonicalize()
         .unwrap_or_else(|_| PathBuf::from(&validation.path));
-    let prompt = handoff::worker_prompt(&doc_canon, slice);
+    let prompt = if adapter.kind == "laya" {
+        crate::laya::plan(&doc_canon, native_args)?
+    } else {
+        handoff::worker_prompt(&doc_canon, slice)
+    };
     let labels = labels_for(&cwd_abs, &attempt, "worker", Some(&parent.attempt));
     Ok(Plan {
         attempt,
@@ -1023,6 +1055,9 @@ pub fn promote(
             agents::kinds().join(", ")
         )
     })?;
+    if adapter.kind == "laya" {
+        return Err("Laya is a decision worker only".into());
+    }
     let cwd_abs = if let Some(c) = cwd {
         resolve_cwd(Some(c))?
     } else if let Some(t) = &term {
@@ -1109,9 +1144,14 @@ pub fn start(hc: &Hc, ledger: &Ledger, cfg: &Config, plan: &Plan) -> Result<Valu
         .into_iter()
         .map(|c| c.path.to_string_lossy().to_string())
         .collect();
-    let argv = adapter.launch_argv(&plan.native_args, plan.model.as_deref());
+    let (argv, transcript) = if plan.kind == "laya" {
+        let (argv, path) = crate::laya::launch(Path::new(&plan.handoff_doc), plan.model.as_deref())?;
+        (argv, Some(path))
+    } else {
+        (adapter.launch_argv(&plan.native_args, plan.model.as_deref()), None)
+    };
     let term = hc
-        .run_terminal(&plan.name, &plan.cwd, &plan.labels, &argv)
+        .run_terminal(&plan.name, &plan.cwd, &plan.labels, &argv, transcript.is_none())
         .map_err(|e| format!("starting {}: {e}", adapter.display_name))?;
     let mut created = Map::new();
     created.insert("name".to_string(), json!(plan.name));
@@ -1124,7 +1164,11 @@ pub fn start(hc: &Hc, ledger: &Ledger, cfg: &Config, plan: &Plan) -> Result<Valu
     created.insert("role".to_string(), json!(plan.role));
     created.insert("parent".to_string(), json!(plan.parent));
     created.insert("model".to_string(), json!(plan.model));
-    created.insert("transcript_baseline".to_string(), json!(baseline));
+    if let Some(path) = transcript {
+        created.insert("transcript".into(), json!(path));
+    } else {
+        created.insert("transcript_baseline".to_string(), json!(baseline));
+    }
     created.insert("created_terminal".to_string(), json!(true));
     created.insert("adopted".to_string(), json!(false));
     ledger.append("created", &plan.attempt, created)?;
@@ -1459,13 +1503,15 @@ pub fn close_finished(
             continue;
         };
         let Ok(term) = hc.get(id) else { continue };
-        let Some(status) = term.status.as_ref() else {
-            continue;
+        let ready = if entry.kind == "laya" {
+            term.state.as_deref() == Some("finished") && term.exit_code == Some(0)
+        } else {
+            term.status.as_ref().is_some_and(|status| {
+                adapter.matches_app(status.app.as_deref())
+                    && matches!(status.state.as_deref(), Some("idle" | "done"))
+            })
         };
-        if term.labels.get("hc_handoffs") != Some(&entry.attempt)
-            || !adapter.matches_app(status.app.as_deref())
-            || !matches!(status.state.as_deref(), Some("idle" | "done"))
-        {
+        if term.labels.get("hc_handoffs") != Some(&entry.attempt) || !ready {
             continue;
         }
         let Some(transcript) = entry

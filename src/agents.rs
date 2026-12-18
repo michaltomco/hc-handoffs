@@ -22,6 +22,12 @@ pub struct Adapter {
 /// transcripts.rs, and a branch in Adapter::locate_transcript. Everything else is generic.
 pub static ADAPTERS: &[Adapter] = &[
     Adapter {
+        kind: "laya",
+        aliases: &[],
+        argv: &["node"],
+        display_name: "Laya",
+    },
+    Adapter {
         kind: "cmd",
         aliases: &["cmd", "command-code", "commandcode", "cmd-code"],
         argv: &["cmd", "--trust", "--yolo"],
@@ -102,6 +108,7 @@ impl Adapter {
 
     pub fn parse_path(&self, path: &Path) -> Transcript {
         match self.kind {
+            "laya" => crate::laya::transcript(path),
             "cmd" => transcripts::cmd(path),
             "codex" => transcripts::codex(path),
             _ => Transcript::default(),
