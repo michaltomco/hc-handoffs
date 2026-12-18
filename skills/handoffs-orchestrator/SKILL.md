@@ -66,11 +66,12 @@ want a second orchestrator terminal.
    that message, collect the replies and continue the original task. Use `hc-handoffs status
    --orchestrator <id> --json` for an on-demand check when a worker needs human input or hits a usage limit.
 6. **Collect results.** Read each worker reply. Validate any next handoff document it names with `hc-handoffs validate <path>`. If a worker stopped without a reply or promised file, inspect its terminal and report the blocker. Use `hc-handoffs usage <attempt> --json` when comparing models or cost.
-7. **Iterate or finish.** If more work remains, write the next slice document (using the returned handoff as context) and spawn again, respecting caps. When all requested work is complete, close collected workers with `hc-handoffs close --yes --orchestrator <id> --json`, then give the user a concise summary of results and any remaining blockers or next handoff paths. Never close your own orchestrator terminal.
+7. **Iterate or finish.** If more work remains, write the next slice document (using the returned handoff as context) and spawn again, respecting caps. When all requested work is complete, close collected workers with `hc-handoffs close --yes --orchestrator <id> --json`, then give the user a concise summary of results and any remaining blockers or next handoff paths. Keep the orchestrator’s terminal, tab and workspace open unless the user explicitly asks to close them.
 8. **Model comparisons.** To compare models on one project, spawn the same doc and slice with different `--kind` / `--model` values (within caps), register the batch, then read each reply and usage upon notification, and summarize where findings agree or differ.
 
 ## Hard rules
 
+- Never close an orchestrator’s terminal, tab or containing workspace on your own, including during cleanup or after completion. Close only collected worker terminals; close an orchestrator only on explicit user request.
 - Local machine only: the CLI runs on this machine and spawns local workers only. Do not use `hc --on` or remote terminals.
 - Workers must not spawn other agents; give each worker a bounded slice and tell it to write the next handoff doc.
 - Never paste handoff document contents into shell commands or prompts; reference the file path only.
